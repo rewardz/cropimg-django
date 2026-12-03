@@ -86,7 +86,6 @@ spec:
     AWS_REGION = 'ap-southeast-1'
     SOURCE_BRANCH = "${env.CHANGE_BRANCH}"
     tags = setTags(SOURCE_BRANCH, PR_NUM)
-    IMAGE_TAG_1_8 = "1-8-${tags.IMAGE_TAG}"
     IMAGE_TAG_1_11 = "1-11-${tags.IMAGE_TAG}"
     DOCKERFILE = 'Dockerfile'
   }
@@ -115,39 +114,6 @@ spec:
     }
     stage('Build Image & Setup Infra') {
       parallel {
-        stage('Build docker image Django 1.8') {
-          steps {
-            container('nerdctl') {
-              script {
-                dockerLogin(ECR_REGISTRY, AWS_REGION)
-                sh """
-                  # Wait for buildkit to be ready
-                  until buildctl --addr unix:///run/buildkit/buildkitd.sock debug workers; do
-                    echo "Waiting for buildkit to be ready..."
-                    sleep 5
-                  done
-
-                  cd cropimg-django
-                  
-                  ls -lah
-
-                  # Set BUILDKIT_HOST for nerdctl
-                  export BUILDKIT_HOST=unix:///run/buildkit/buildkitd.sock
-
-                  echo Build Final Image
-                  nerdctl build \
-                    --file ${DOCKERFILE} \
-                    --target cropimg \
-                    --progress=plain -t ${ECR_REGISTRY}/${FINAL_IMAGE}:${IMAGE_TAG_1_8} .
-                  nerdctl push ${ECR_REGISTRY}/${FINAL_IMAGE}:${IMAGE_TAG_1_8}
-                  
-                  echo "Cleaning up final image from local storage"
-                  nerdctl rmi ${ECR_REGISTRY}/${FINAL_IMAGE}:${IMAGE_TAG_1_8} || echo "Final image already removed"
-                """
-              }
-            }
-          }
-        }
         stage('Build docker image Django 1.11') {
           steps {
             container('nerdctl') {
@@ -200,60 +166,6 @@ spec:
     }
     stage('Run Test') {
       parallel {
-        stage('Run Test Django 1.8') {
-          agent {
-              kubernetes {
-                  yaml """
-              apiVersion: v1
-              kind: Pod
-              metadata:
-                name: backend-1-8
-                namespace: ${NAMESPACE}
-              spec:
-                tolerations:
-                  - key: "cicd"
-                    operator: "Exists"
-                    effect: "NoSchedule"
-                affinity:
-                  nodeAffinity:
-                    requiredDuringSchedulingIgnoredDuringExecution:
-                      nodeSelectorTerms:
-                      - matchExpressions:
-                        - key: app
-                          operator: In
-                          values: ['cicd']
-                containers:
-                  - name: backend
-                    image: ${ECR_REGISTRY}/${FINAL_IMAGE}:${IMAGE_TAG_1_8}
-                    imagePullPolicy: Always
-                    command:
-                      - cat
-                    tty: true
-                    resources:
-                      limits:
-                          cpu: "256m"
-                          memory: "256Mi"
-                      requests:
-                          cpu: "256m"
-                          memory: "256Mi"
-              """
-              }
-          }
-          steps {
-              container('backend') {
-                  script {
-                      try {
-                          sh """
-                            cd /code && python -m pytest --cov=cropimg --cov-report=term-missing
-                          """
-                      } catch (Exception e) {
-                          echo "Tests failed"
-                          throw e
-                      }
-                  }
-              }
-          }
-        }
         stage('Run Test Django 1.11') {
           agent {
               kubernetes {
